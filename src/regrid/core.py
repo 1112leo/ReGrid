@@ -3,6 +3,11 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .optics import richardson_lucy, wiener
+
+PROFILES = ("basic", "wiener", "rl")
+
+
 @dataclass(frozen=True)
 class Result:
     payload: str | None
@@ -21,18 +26,26 @@ def decode(image: np.ndarray, decoder: str = 'opencv') -> str | None:
     raise ValueError(f'Unknown decoder: {decoder}')
 
 
-def restore(image: np.ndarray, decoder: str = 'opencv') -> Result:
-    # Preserve original and avoid processing images already readable.
+def candidates(gray, profile):
+    yield "contrast", cv2.createCLAHE(2.0, (8, 8)).apply(gray)
+    yield "otsu", cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[1]
+    yield "sharpen", cv2.addWeighted(gray, 1.5, cv2.GaussianBlur(gray, (0, 0), 1), -0.5, 0)
+    if profile == "basic" or gray.size > 2_000_000:
+        return
+    method = wiener if profile == "wiener" else richardson_lucy
+    for sigma in (2.3, 3.0, 3.7):
+        yield f"{profile}-{sigma}", method(gray, sigma)
+
+
+def restore(image: np.ndarray, decoder: str = "opencv", *, profile="wiener") -> Result:
+    if profile not in PROFILES:
+        raise ValueError(f"Unknown profile: {profile}")
     value = decode(image, decoder)
     if value is not None:
-        return Result(value, 'original', decoder)
+        return Result(value, "original", decoder)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
-    for name, candidate in (
-        ('contrast', cv2.createCLAHE(2.0, (8, 8)).apply(gray)),
-        ('otsu', cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[1]),
-        ('sharpen', cv2.addWeighted(gray, 1.5, cv2.GaussianBlur(gray, (0, 0), 1), -0.5, 0)),
-    ):
+    for name, candidate in candidates(gray, profile):
         value = decode(candidate, decoder)
         if value is not None:
             return Result(value, name, decoder)
-    return Result(None, 'failed', decoder)
+    return Result(None, "failed", decoder)

@@ -14,6 +14,7 @@ dev = ["pytest"]
 zxing = ["zxing-cpp"]
 
 [project.scripts]
+regrid = "regrid.cli:main"
 regrid-benchmark = "regrid.benchmark:main"
 
 [tool.setuptools.packages.find]
